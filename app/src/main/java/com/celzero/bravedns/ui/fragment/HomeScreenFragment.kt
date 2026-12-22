@@ -714,6 +714,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             btn.backgroundTintList =
                 ColorStateList.valueOf(UIUtils.fetchColor(ctx, R.attr.background))
             btn.setTextColor(UIUtils.fetchColor(ctx, R.attr.primaryTextColor))
+            btn.iconTint = ColorStateList.valueOf(btn.currentTextColor)
             stopBorderAnimation()
         } else {
             // Stopped: accent-filled, high-visibility call-to-action
@@ -724,7 +725,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             btn.backgroundTintList =
                 ColorStateList.valueOf(UIUtils.fetchColor(ctx, R.attr.accentGood))
             btn.setTextColor(UIUtils.fetchColor(ctx, R.attr.invertedPrimaryTextColor))
-            startBorderAnimation()
+            btn.iconTint = ColorStateList.valueOf(btn.currentTextColor)
+            // NULL keeps the primary control static for an understated, accessible look.
+            stopBorderAnimation()
         }
     }
 
@@ -2080,7 +2083,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
         val ctx = context ?: return
         val blockedMode = mode == ActivityDisplayMode.BLOCKED
-        val base = UIUtils.fetchColor(ctx, R.attr.primaryLightColorText)
+        val base = UIUtils.fetchColor(ctx, if (blockedMode) R.attr.accentBad else R.attr.primaryLightColorText)
         val alphas =
             if (isLightTheme()) intArrayOf(0x40, 0x80, 0x80, 0xB3, 0xE6)
             else intArrayOf(0x24, 0x52, 0x52, 0x85, 0xCC)

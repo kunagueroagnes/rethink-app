@@ -161,7 +161,7 @@ android {
     namespace = "com.celzero.bravedns"
 
     defaultConfig {
-        applicationId = "com.celzero.bravedns"
+        applicationId = "com.celzero.bravedns.nullapp"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
