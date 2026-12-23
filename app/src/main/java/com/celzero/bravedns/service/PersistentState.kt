@@ -582,7 +582,6 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
                 _disallowDnsBypass,
                 _udpBlocked,
                 _blockUnknownConnections,
-                _blockAppWhenBackground,
                 _blockWhenDeviceLocked
             )
         universalRulesCount.postValue(list.count { it })
@@ -656,14 +655,13 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         return _blockUnknownConnections
     }
 
-    fun setBlockAppWhenBackground(b: Boolean) {
-        _blockAppWhenBackground = b
+    // Preserve compatibility with older preferences, but never enable foreground-app tracking.
+    fun setBlockAppWhenBackground(@Suppress("UNUSED_PARAMETER") b: Boolean) {
+        _blockAppWhenBackground = false
         setUniversalRulesCount()
     }
 
-    fun getBlockAppWhenBackground(): Boolean {
-        return _blockAppWhenBackground
-    }
+    fun getBlockAppWhenBackground(): Boolean = false
 
     fun setBlockWhenDeviceLocked(b: Boolean) {
         _blockWhenDeviceLocked = b

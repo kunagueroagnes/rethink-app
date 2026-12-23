@@ -43,18 +43,24 @@ jobs:
           apk=$(find app/build/outputs/apk -name '*arm64-v8a*.apk' -print -quit)
           if [ -z "$apk" ]; then apk=$(find app/build/outputs/apk -name '*universal*.apk' -print -quit); fi
           test -n "$apk"
-          cp "$apk" dist/NULL-arm64-debug.apk
+          cp "$apk" dist/NULL-private-arm64-debug.apk
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           test -n "$signer"
-          "$signer" verify --verbose --print-certs dist/NULL-arm64-debug.apk
+          "$signer" verify --verbose --print-certs dist/NULL-private-arm64-debug.apk
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
-          "$aapt" dump badging dist/NULL-arm64-debug.apk | tee dist/APK-info.txt
+          "$aapt" dump badging dist/NULL-private-arm64-debug.apk | tee dist/APK-info.txt
           grep -q "package: name='com.celzero.bravedns.nullapp'" dist/APK-info.txt
-          sha256sum dist/NULL-arm64-debug.apk > dist/SHA256SUMS.txt
+          "$aapt" dump xmltree dist/NULL-private-arm64-debug.apk AndroidManifest.xml > dist/APK-manifest.txt
+          "$aapt" dump permissions dist/NULL-private-arm64-debug.apk | tee dist/APK-permissions.txt
+          if grep -E 'BackgroundAccessibilityService|BIND_ACCESSIBILITY_SERVICE|android\.accessibilityservice\.AccessibilityService|BIND_NOTIFICATION_LISTENER_SERVICE|android\.permission\.(READ_SMS|RECEIVE_SMS)' dist/APK-manifest.txt dist/APK-permissions.txt; then
+            echo "Unexpected sensitive service or permission"
+            exit 1
+          fi
+          sha256sum dist/NULL-private-arm64-debug.apk | tee dist/SHA256SUMS.txt
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: NULL-arm64-debug
+          name: NULL-private-arm64-debug
           path: dist/
           if-no-files-found: error
           retention-days: 30

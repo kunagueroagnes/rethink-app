@@ -15,15 +15,12 @@
  */
 package com.celzero.bravedns.ui.activity
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.widget.CompoundButton
-import android.widget.Toast
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -37,16 +34,11 @@ import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallRuleset
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.ui.BaseActivity
-import com.celzero.bravedns.util.BackgroundAccessibilityService
 import com.celzero.bravedns.util.Constants
-import com.celzero.bravedns.util.Logger
-import com.celzero.bravedns.util.Logger.LOG_TAG_FIREWALL
 import com.celzero.bravedns.util.Themes
-import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,7 +81,6 @@ class UniversalFirewallSettingsActivity :
 
     private fun init() {
         b.firewallAllAppsCheck.isChecked = persistentState.getBlockWhenDeviceLocked()
-        b.firewallBackgroundModeCheck.isChecked = persistentState.getBlockAppWhenBackground()
         b.firewallUdpConnectionModeCheck.isChecked = persistentState.getUdpBlocked()
         b.firewallUnknownConnectionModeCheck.isChecked =
             persistentState.getBlockUnknownConnections()
@@ -138,17 +129,6 @@ class UniversalFirewallSettingsActivity :
 
         b.firewallUdpConnectionModeTxt.setOnClickListener {
             b.firewallUdpConnectionModeCheck.isChecked = !b.firewallUdpConnectionModeCheck.isChecked
-        }
-
-        // Background mode toggle
-        b.firewallBackgroundModeTxt.setOnClickListener {
-            recheckFirewallBackgroundMode(!b.firewallBackgroundModeCheck.isChecked)
-        }
-
-        b.firewallBackgroundModeCheck.setOnCheckedChangeListener(null)
-        b.firewallBackgroundModeCheck.setOnClickListener {
-            // In this case, the isChecked property of the switch would have already flipped.
-            recheckFirewallBackgroundMode(b.firewallBackgroundModeCheck.isChecked)
         }
 
         b.firewallDisallowDnsBypassModeCheck.setOnCheckedChangeListener { _, checked ->
@@ -212,7 +192,6 @@ class UniversalFirewallSettingsActivity :
         // click listener for the stats
         b.firewallDeviceLockedRl.setOnClickListener { startActivity(FirewallRuleset.RULE3.id) }
 
-        b.firewallNotInUseRl.setOnClickListener { startActivity(FirewallRuleset.RULE4.id) }
 
         b.firewallUnknownRl.setOnClickListener { startActivity(FirewallRuleset.RULE5.id) }
 
@@ -229,39 +208,6 @@ class UniversalFirewallSettingsActivity :
         b.firewallLockdownRl.setOnClickListener { startActivity(FirewallRuleset.RULE11.id) }
     }
 
-    private fun recheckFirewallBackgroundMode(isChecked: Boolean) {
-        if (!isChecked) {
-            b.firewallBackgroundModeCheck.isChecked = false
-            persistentState.setBlockAppWhenBackground(false)
-            return
-        }
-
-        val isAccessibilityServiceRunning =
-            Utilities.isAccessibilityServiceEnabled(
-                this,
-                BackgroundAccessibilityService::class.java
-            )
-        val isAccessibilityServiceEnabled =
-            Utilities.isAccessibilityServiceEnabledViaSettingsSecure(
-                this,
-                BackgroundAccessibilityService::class.java
-            )
-        val isAccessibilityServiceFunctional =
-            isAccessibilityServiceRunning && isAccessibilityServiceEnabled
-
-        if (isAccessibilityServiceFunctional) {
-            persistentState.setBlockAppWhenBackground(true)
-            logEvent("Univ firewall background mode changed toggled to $isChecked")
-            b.firewallBackgroundModeCheck.isChecked = true
-            return
-        }
-
-        showPermissionAlert()
-        b.firewallBackgroundModeCheck.isChecked = false
-        persistentState.setBlockAppWhenBackground(false)
-        logEvent("Univ firewall background mode change to $isChecked failed due to accessibility service not enabled")
-    }
-
     override fun onResume() {
         super.onResume()
         updateUniversalFirewallPreferences()
@@ -269,49 +215,9 @@ class UniversalFirewallSettingsActivity :
 
     private fun updateUniversalFirewallPreferences() {
         b.firewallAllAppsCheck.isChecked = persistentState.getBlockWhenDeviceLocked()
-        b.firewallBackgroundModeCheck.isChecked = persistentState.getBlockAppWhenBackground()
         b.firewallUdpConnectionModeCheck.isChecked = persistentState.getUdpBlocked()
         b.firewallUnknownConnectionModeCheck.isChecked =
             persistentState.getBlockUnknownConnections()
-        checkAppNotInUseRule()
-    }
-
-    private fun checkAppNotInUseRule() {
-        if (!persistentState.getBlockAppWhenBackground()) return
-
-        val isAccessibilityServiceRunning =
-            Utilities.isAccessibilityServiceEnabled(
-                this,
-                BackgroundAccessibilityService::class.java
-            )
-        val isAccessibilityServiceEnabled =
-            Utilities.isAccessibilityServiceEnabledViaSettingsSecure(
-                this,
-                BackgroundAccessibilityService::class.java
-            )
-
-        Logger.d(
-            LOG_TAG_FIREWALL,
-            "backgroundEnabled? ${persistentState.getBlockAppWhenBackground()}, isServiceEnabled? $isAccessibilityServiceEnabled, isServiceRunning? $isAccessibilityServiceRunning"
-        )
-        val isAccessibilityServiceFunctional =
-            isAccessibilityServiceRunning && isAccessibilityServiceEnabled
-
-        if (!isAccessibilityServiceFunctional) {
-            persistentState.setBlockAppWhenBackground(false)
-            b.firewallBackgroundModeCheck.isChecked = false
-            Utilities.showToastUiCentered(
-                this,
-                getString(R.string.accessibility_failure_toast),
-                Toast.LENGTH_SHORT
-            )
-            return
-        }
-
-        if (isAccessibilityServiceRunning) {
-            b.firewallBackgroundModeCheck.isChecked = persistentState.getBlockAppWhenBackground()
-            return
-        }
     }
 
     private var maxValue: Double = 0.0
@@ -326,33 +232,6 @@ class UniversalFirewallSettingsActivity :
         return percentage.toInt()
     }
 
-    private fun showPermissionAlert() {
-        val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
-        builder.setTitle(R.string.alert_permission_accessibility)
-        builder.setMessage(R.string.alert_firewall_accessibility_explanation)
-        builder.setPositiveButton(getString(R.string.univ_accessibility_dialog_positive)) { _, _ ->
-            openAccessibilitySettings()
-        }
-        builder.setNegativeButton(getString(R.string.univ_accessibility_dialog_negative)) { _, _ ->
-        }
-        builder.setCancelable(false)
-        builder.create().show()
-    }
-
-    private fun openAccessibilitySettings() {
-        try {
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            Utilities.showToastUiCentered(
-                this,
-                getString(R.string.alert_firewall_accessibility_exception),
-                Toast.LENGTH_SHORT
-            )
-            Logger.e(LOG_TAG_FIREWALL, "Failure accessing accessibility settings: ${e.message}", e)
-        }
-    }
-
     private fun updateStats() {
         io {
             // get stats for all the firewall rules
@@ -363,8 +242,6 @@ class UniversalFirewallSettingsActivity :
             blockedUniversalRules = connTrackerRepository.getBlockedUniversalRulesCount()
             val deviceLocked =
                 blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE3.id) }
-            val backgroundMode =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE4.id) }
             val unknown =
                 blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE5.id) }
             val udp =
@@ -389,7 +266,7 @@ class UniversalFirewallSettingsActivity :
             val blockedCountList =
                 listOf(
                     deviceLocked.size,
-                    backgroundMode.size,
+                    0, // Background-only rule is not available in NULL.
                     unknown.size,
                     udp.size,
                     dnsBypass.size,
@@ -411,8 +288,6 @@ class UniversalFirewallSettingsActivity :
 
                         b.deviceLockedProgress.progress =
                             calculatePercentage(blockedCountList[0].toDouble())
-                        b.notInUseProgress.progress =
-                            calculatePercentage(blockedCountList[1].toDouble())
                         b.unknownProgress.progress =
                             calculatePercentage(blockedCountList[2].toDouble())
                         b.udpProgress.progress = calculatePercentage(blockedCountList[3].toDouble())
@@ -428,7 +303,6 @@ class UniversalFirewallSettingsActivity :
                             calculatePercentage(blockedCountList[8].toDouble())
 
                         b.firewallDeviceLockedStats.text = deviceLocked.size.toString()
-                        b.firewallNotInUseStats.text = backgroundMode.size.toString()
                         b.firewallUnknownStats.text = unknown.size.toString()
                         b.firewallUdpStats.text = udp.size.toString()
                         b.firewallDnsBypassStats.text = dnsBypass.size.toString()
@@ -460,7 +334,6 @@ class UniversalFirewallSettingsActivity :
 
         b.firewallUdpShimmerLayout.stopShimmer()
         b.firewallDeviceLockedShimmerLayout.stopShimmer()
-        b.firewallNotInUseShimmerLayout.stopShimmer()
         b.firewallUnknownShimmerLayout.stopShimmer()
         b.firewallDnsBypassShimmerLayout.stopShimmer()
         b.firewallNewAppShimmerLayout.stopShimmer()
@@ -474,7 +347,6 @@ class UniversalFirewallSettingsActivity :
 
         b.firewallUdpShimmerLayout.visibility = View.GONE
         b.firewallDeviceLockedShimmerLayout.visibility = View.GONE
-        b.firewallNotInUseShimmerLayout.visibility = View.GONE
         b.firewallUnknownShimmerLayout.visibility = View.GONE
         b.firewallDnsBypassShimmerLayout.visibility = View.GONE
         b.firewallNewAppShimmerLayout.visibility = View.GONE

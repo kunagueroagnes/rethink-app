@@ -48,7 +48,6 @@ import android.os.SystemClock.elapsedRealtime
 import android.system.OsConstants.AF_INET
 import android.system.OsConstants.AF_INET6
 import android.util.Log
-import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
@@ -90,15 +89,12 @@ import com.celzero.bravedns.ui.NotificationHandlerActivity
 import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.ui.activity.MiscSettingsActivity
 import com.celzero.bravedns.ui.activity.TunnelSettingsActivity
-import com.celzero.bravedns.util.BackgroundAccessibilityService
 import com.celzero.bravedns.util.BubbleHelper
 import com.celzero.bravedns.util.CoFactory
 import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INIT_TIME_MS
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
-import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_ACCESSIBILITY_NAME
-import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_ACCESSIBILITY_VALUE
 import com.celzero.bravedns.util.Constants.Companion.PRIMARY_USER
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.Daemons
@@ -239,7 +235,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         private const val NOTIF_ACTION_MODE_DNS_FIREWALL = 102
         private const val NOTIF_ACTION_MODE_IP_MISMATCH = 103 // opens TunnelSettingsActivity on tap
 
-        private const val NOTIF_ID_ACCESSIBILITY_FAILURE = 104
 
         // IPv4 VPN constants
         // changing the below ip should require a changes in ConnectionTracer, RethinkLogAdapter
@@ -285,20 +280,15 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     private val netLogTracker by inject<NetLogTracker>()
     private val logActivityAggregator by inject<LogActivityAggregator>()
 
-    @Volatile
-    private var isAccessibilityServiceFunctional: Boolean = false
 
     // Tracks whether the IP protocol-mismatch notification is currently on screen, so the
     // warning is posted exactly once per mismatch condition and removed once it clears.
     private val ipMismatchNotifShown = AtomicBoolean(false)
 
-    @Volatile
-    var accessibilityHearbeatTimestamp: Long = INIT_TIME_MS
     private val settingUpOrbot: AtomicBoolean = AtomicBoolean(false)
 
     private lateinit var notificationManager: NotificationManager
     private lateinit var activityManager: ActivityManager
-    private lateinit var accessibilityManager: AccessibilityManager
     private lateinit var cm: ConnectivityManager
     private var keyguardManager: KeyguardManager? = null
 
@@ -339,7 +329,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     // set when a refresh is requested while a check is already in flight
     private val overlayRefreshPending = AtomicBoolean(false)
 
-    private var accessibilityListener: AccessibilityManager.AccessibilityStateChangeListener? = null
 
     // live-data to store the region received from onResponse
     val regionLiveData: MutableLiveData<String> = MutableLiveData()
@@ -782,16 +771,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
         notificationManager = this.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         activityManager = this.getSystemService(ACTIVITY_SERVICE) as ActivityManager
-        accessibilityManager = this.getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
         keyguardManager = this.getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         cm =
             this.getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
 
         ensureNotificationChannelExists()
 
-        if (persistentState.getBlockAppWhenBackground()) {
-            registerAccessibilityServiceState()
-        }
         registerUserPresentReceiver()
         if (isAtleastQ()) {
             handleFirewallBubbleIfNeeded()
@@ -1113,95 +1098,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         return FirewallManager.userId(Process.myUid()) == PRIMARY_USER
     }
 
+    // NULL does not expose an accessibility service or foreground-app tracking.
     private fun handleAccessibilityFailure() {
-        // Disable app not in use behaviour when the accessibility failure is detected.
         persistentState.setBlockAppWhenBackground(false)
-        showAccessibilityStoppedNotification()
     }
 
-    private fun showAccessibilityStoppedNotification() {
-        Logger.i(LOG_TAG_VPN, "app not in use failure, show notification")
-
-        val intent = Intent(this, NotificationHandlerActivity::class.java)
-        intent.putExtra(
-            NOTIF_INTENT_EXTRA_ACCESSIBILITY_NAME,
-            NOTIF_INTENT_EXTRA_ACCESSIBILITY_VALUE
-        )
-
-        val pendingIntent =
-            Utilities.getActivityPendingIntent(
-                this,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                mutable = false,
-                requestCode = NOTIF_ID_ACCESSIBILITY_FAILURE
-            )
-
-        var builder: NotificationCompat.Builder
-        if (isAtleastO()) {
-            val name: CharSequence = getString(R.string.notif_channel_firewall_alerts)
-            val description = this.resources.getString(R.string.notif_channel_desc_firewall_alerts)
-            val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(NOTIF_CHANNEL_ID_FIREWALL_ALERTS, name, importance)
-            channel.description = description
-            notificationManager.createNotificationChannel(channel)
-            builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
-        } else {
-            builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
-        }
-
-        val contentTitle: String = this.resources.getString(R.string.lbl_action_required)
-        val contentText: String =
-            this.resources.getString(R.string.accessibility_notification_content)
-
-        builder
-            .setSmallIcon(R.drawable.ic_notification_icon)
-            .setContentTitle(contentTitle)
-            .setContentIntent(pendingIntent)
-            .setContentText(contentText)
-
-        builder.setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
-        builder.color = ContextCompat.getColor(this, getAccentColor(persistentState.theme))
-
-        // Secret notifications are not shown on the lock screen.  No need for this app to show
-        // there.
-        // Only available in API >= 21
-        builder = builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
-
-        // Cancel the notification after clicking.
-        builder.setAutoCancel(true)
-
-        notificationManager.notifySafely(
-            NOTIF_CHANNEL_ID_FIREWALL_ALERTS,
-            NOTIF_ID_ACCESSIBILITY_FAILURE,
-            builder.build()
-        )
-    }
-
-    private fun accessibilityServiceFunctional(): Boolean {
-        val now = elapsedRealtime()
-        // Added the INIT_TIME_MS check, encountered a bug during phone restart
-        // isAccessibilityServiceRunning default value(false) is passed instead of
-        // checking it from accessibility service for the first time.
-        if (
-            accessibilityHearbeatTimestamp == INIT_TIME_MS ||
-            abs(now - accessibilityHearbeatTimestamp) >
-            Constants.ACCESSIBILITY_SERVICE_HEARTBEAT_THRESHOLD_MS
-        ) {
-            accessibilityHearbeatTimestamp = now
-
-            isAccessibilityServiceFunctional =
-                Utilities.isAccessibilityServiceEnabled(
-                    this,
-                    BackgroundAccessibilityService::class.java
-                ) &&
-                        Utilities.isAccessibilityServiceEnabledViaSettingsSecure(
-                            this,
-                            BackgroundAccessibilityService::class.java
-                        )
-        }
-        return isAccessibilityServiceFunctional
-    }
+    private fun accessibilityServiceFunctional(): Boolean = false
 
     @VisibleForTesting internal val vpnRestartTrigger: MutableStateFlow<String?> = MutableStateFlow(null)
     @OptIn(FlowPreview::class)
@@ -1237,9 +1139,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         )
 
         VpnController.onConnectionStateChanged(State.NEW)
-
-        // Initialize the value whenever the vpn is started.
-        accessibilityHearbeatTimestamp = INIT_TIME_MS
 
         // startForeground should always be called within 5 secs of onStartCommand invocation
         // https://developer.android.com/guide/components/fg-service-types
@@ -1538,27 +1437,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
     }
 
-    private fun registerAccessibilityServiceState() {
-        accessibilityListener =
-            AccessibilityManager.AccessibilityStateChangeListener { b ->
-                if (!b) {
-                    handleAccessibilityFailure()
-                }
-            }
-
-        // Reset the heart beat time for the accessibility check.
-        // On accessibility failure the value will be stored for next 5 mins.
-        // If user, re-enable the settings reset the timestamp so that vpn service
-        // will check for the accessibility service availability.
-        accessibilityHearbeatTimestamp = INIT_TIME_MS
-    }
-
-    private fun unregisterAccessibilityServiceState() {
-        accessibilityListener?.let {
-            accessibilityManager.removeAccessibilityStateChangeListener(it)
-        }
-    }
-
     private suspend fun updateTun(tunnelOptions: AppConfig.TunnelOptions) {
         Logger.i(LOG_TAG_VPN, "update-tun with new pre-set tunnel options")
         if (!persistentState.getVpnEnabled()) {
@@ -1613,14 +1491,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
             PersistentState.LOCAL_BLOCK_LIST_UPDATE -> {
                 io("localBlocklistDownload") { setRDNS() }
-            }
-
-            PersistentState.BACKGROUND_MODE -> {
-                if (persistentState.getBlockAppWhenBackground()) {
-                    registerAccessibilityServiceState()
-                } else {
-                    unregisterAccessibilityServiceState()
-                }
             }
 
             PersistentState.LOCAL_BLOCK_LIST_STAMP -> { // update on local blocklist stamp change
@@ -3191,7 +3061,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
 
         try {
-            unregisterAccessibilityServiceState()
             unregisterUserPresentReceiver()
         } catch (e: IllegalArgumentException) {
             Logger.w(LOG_TAG_VPN, "Unregister receiver error: ${e.message}")
